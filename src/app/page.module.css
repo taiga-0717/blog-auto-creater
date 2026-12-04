@@ -64,6 +64,7 @@
 }
 
 .navBtn {
+  white-space: nowrap;
   padding: 6px 18px;
   border-radius: 20px;
   background: transparent;
@@ -353,6 +354,7 @@
 }
 
 .copyBtn {
+  white-space: nowrap;
   background: white;
   border: 1px solid var(--border-strong);
   color: var(--ink-muted);
@@ -488,6 +490,7 @@
 }
 
 .wpBtn {
+  white-space: nowrap;
   background: #21759b;
   border: 1px solid #21759b;
   color: white;
@@ -649,5 +652,76 @@ label.addBtn {
 
   .main {
     padding: 1rem;
+  }
+}
+
+.inlineLink {
+  background: none;
+  border: none;
+  padding: 0 2px;
+  color: var(--accent);
+  text-decoration: underline;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.checkboxLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.checkboxLabel input[type='checkbox'] {
+  width: auto;
+}
+
+.hint code {
+  background: var(--paper-warm);
+  border: 1px solid var(--border);
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+
+.wrapRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+/* スマホ：ロゴの下にタブを横並びで出す */
+@media (max-width: 640px) {
+  .headerInner {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 1rem;
+  }
+
+  .logoSub {
+    display: none;
+  }
+
+  .nav {
+    width: 100%;
+  }
+
+  .navBtn {
+    flex: 1;
+    padding: 6px 8px;
+  }
+
+  .outputHeader {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+  }
+
+  .articleContent {
+    padding: 1.25rem;
   }
 }

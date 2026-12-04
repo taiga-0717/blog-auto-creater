@@ -1,13 +1,17 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { FixedImage, ImagePosition, Settings, WordPressDraftResponse } from '@/types'
+import { FixedImage, Honorific, ImagePosition, Settings, WordPressDraftResponse } from '@/types'
 import { defaultSettings, loadSettings, saveSettings } from '@/lib/settings'
 import { buildArticleHtml, buildArticleMarkdown, markdownToHtml, splitTitle } from '@/lib/markdown'
 import { normalizeSiteUrl } from '@/lib/wordpress'
+import { GRADES, isValidInitial, normalizeInitial } from '@/lib/praise'
 import styles from './page.module.css'
 
 const MAX_IMAGE_SIZE = 1600
+
+type Mode = 'blog' | 'praise'
+const byMode = <T,>(value: T): Record<Mode, T> => ({ blog: value, praise: value })
 
 // アップロードされた画像を縮小して data URL にする（ブラウザ保存容量を節約するため）
 function fileToDataUrl(file: File): Promise<string> {
@@ -42,10 +46,15 @@ export default function Home() {
   const [newRefLink, setNewRefLink] = useState('')
   const [newNgWord, setNewNgWord] = useState('')
   const [customInstruction, setCustomInstruction] = useState('')
-  const [isGenerating, setIsGenerating] = useState(false)
-  const [article, setArticle] = useState('')
-  const [error, setError] = useState('')
-  const [activeTab, setActiveTab] = useState<'generate' | 'settings'>('generate')
+  // 記事・生成中・エラー・WordPress送信結果はタブ（モード）ごとに持つ
+  const [articles, setArticles] = useState(byMode<string>(''))
+  const [generating, setGenerating] = useState(byMode<boolean>(false))
+  const [errors, setErrors] = useState(byMode<string>(''))
+  const [activeTab, setActiveTab] = useState<Mode | 'settings'>('blog')
+  const [praiseGrade, setPraiseGrade] = useState('')
+  const [praiseInitial, setPraiseInitial] = useState('')
+  const [praiseHonorific, setPraiseHonorific] = useState<Honorific | ''>('')
+  const [praiseAchievement, setPraiseAchievement] = useState('')
   const [settingsSaved, setSettingsSaved] = useState(false)
   const [copyDone, setCopyDone] = useState(false)
   const [newImageUrl, setNewImageUrl] = useState('')
@@ -53,8 +62,15 @@ export default function Home() {
   const [newImagePosition, setNewImagePosition] = useState<ImagePosition>('bottom')
   const [imageError, setImageError] = useState('')
   const [wpTestState, setWpTestState] = useState<{ status: 'idle' | 'testing' | 'ok' | 'error'; message: string }>({ status: 'idle', message: '' })
-  const [isSendingWp, setIsSendingWp] = useState(false)
-  const [wpResult, setWpResult] = useState<WordPressDraftResponse | null>(null)
+  const [sendingWp, setSendingWp] = useState(byMode<boolean>(false))
+  const [wpResults, setWpResults] = useState(byMode<WordPressDraftResponse | null>(null))
+
+  const setFor = <T,>(setter: React.Dispatch<React.SetStateAction<Record<Mode, T>>>, mode: Mode, value: NoInfer<T>) =>
+    setter(prev => ({ ...prev, [mode]: value }))
+
+  // 頑張り紹介に固定画像を入れるかは設定で切り替える
+  const imagesFor = (mode: Mode) =>
+    mode === 'praise' && !settings.praise.useFixedImages ? [] : settings.fixedImages
 
   useEffect(() => {
     setSettings(loadSettings())
@@ -151,11 +167,11 @@ export default function Home() {
     }
   }
 
-  const handleSendToWordPress = async () => {
-    setIsSendingWp(true)
-    setWpResult(null)
+  const handleSendToWordPress = async (mode: Mode) => {
+    setFor(setSendingWp, mode, true)
+    setFor(setWpResults, mode, null)
     const site = normalizeSiteUrl(settings.wordpress.siteUrl)
-    const { title, body } = splitTitle(article)
+    const { title, body } = splitTitle(articles[mode])
     try {
       const response = await fetch('/api/wordpress/draft', {
         method: 'POST',
@@ -164,7 +180,7 @@ export default function Home() {
           wordpress: settings.wordpress,
           title,
           content: markdownToHtml(body),
-          images: settings.fixedImages.map(i => ({
+          images: imagesFor(mode).map(i => ({
             id: i.id,
             // 同じサイトへアップロード済みの画像は再利用する
             src: i.wpMediaUrl && i.wpMediaSite === site ? i.wpMediaUrl : i.src,
@@ -180,11 +196,11 @@ export default function Home() {
           uploaded[i.id] ? { ...i, wpMediaUrl: uploaded[i.id], wpMediaSite: site } : i
         ))
       }
-      setWpResult(data.success ? data : { success: false, error: data.error || 'WordPressへの送信に失敗しました' })
+      setFor(setWpResults, mode, data.success ? data : { success: false, error: data.error || 'WordPressへの送信に失敗しました' })
     } catch {
-      setWpResult({ success: false, error: '通信エラーが発生しました' })
+      setFor(setWpResults, mode, { success: false, error: '通信エラーが発生しました' })
     } finally {
-      setIsSendingWp(false)
+      setFor(setSendingWp, mode, false)
     }
   }
 
@@ -227,39 +243,134 @@ export default function Home() {
     saveSettings(updated)
   }
 
-  const handleGenerate = async () => {
-    if (!settings.blogIndexUrl.trim()) {
-      setError('ブログのURLを入力してください')
-      return
-    }
-    setIsGenerating(true)
-    setError('')
-    setArticle('')
-    setWpResult(null)
+  const runGenerate = async (mode: Mode, endpoint: string, payload: object) => {
+    setFor(setGenerating, mode, true)
+    setFor(setErrors, mode, '')
+    setFor(setArticles, mode, '')
+    setFor(setWpResults, mode, null)
     try {
-      const response = await fetch('/api/generate', {
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...settings, customInstruction })
+        body: JSON.stringify(payload)
       })
       const data = await response.json()
       if (data.success) {
-        setArticle(data.article)
-        setActiveTab('generate')
+        setFor(setArticles, mode, data.article)
       } else {
-        setError(data.error || '記事生成に失敗しました')
+        setFor(setErrors, mode, data.error || '記事生成に失敗しました')
       }
     } catch {
-      setError('通信エラーが発生しました')
+      setFor(setErrors, mode, '通信エラーが発生しました')
     } finally {
-      setIsGenerating(false)
+      setFor(setGenerating, mode, false)
     }
   }
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(buildArticleMarkdown(article, settings.fixedImages))
+  const handleGenerate = () => {
+    if (!settings.blogIndexUrl.trim()) {
+      setFor(setErrors, 'blog', 'ブログのURLを入力してください')
+      return
+    }
+    runGenerate('blog', '/api/generate', { ...settings, customInstruction })
+  }
+
+  const praiseName = `${normalizeInitial(praiseInitial)}${praiseHonorific || settings.praise.defaultHonorific}`
+
+  const handleGeneratePraise = () => {
+    const initial = normalizeInitial(praiseInitial)
+    const problem = !praiseGrade
+      ? '学年を選んでください'
+      : !isValidInitial(initial)
+        ? '下の名前のイニシャルをアルファベット1文字で入力してください（例：T）'
+        : !praiseAchievement.trim()
+          ? '賞賛したい内容を入力してください'
+          : ''
+    if (problem) {
+      setFor(setErrors, 'praise', problem)
+      return
+    }
+    runGenerate('praise', '/api/generate-praise', {
+      grade: praiseGrade,
+      initial,
+      honorific: praiseHonorific || settings.praise.defaultHonorific,
+      achievement: praiseAchievement,
+      ngWords: settings.ngWords,
+      introTemplate: settings.praise.introTemplate,
+      closingTemplate: settings.praise.closingTemplate
+    })
+  }
+
+  const updatePraise = (patch: Partial<Settings['praise']>) => {
+    setSettings({ ...settings, praise: { ...settings.praise, ...patch } })
+  }
+
+  const handleCopy = (mode: Mode) => {
+    navigator.clipboard.writeText(buildArticleMarkdown(articles[mode], imagesFor(mode)))
     setCopyDone(true)
     setTimeout(() => setCopyDone(false), 2000)
+  }
+
+  const renderOutput = (mode: Mode, emptyText: string, loadingText: string) => {
+    const article = articles[mode]
+    const isGenerating = generating[mode]
+    const wpResult = wpResults[mode]
+    const isSendingWp = sendingWp[mode]
+    return (
+              <div className={styles.outputPanel}>
+                {!article && !isGenerating && (
+                  <div className={styles.emptyState}>
+                    <div className={styles.emptyIcon}>📝</div>
+                    <p>{emptyText}</p>
+                  </div>
+                )}
+
+                {isGenerating && (
+                  <div className={styles.loadingState}>
+                    <div className={styles.loadingDots}>
+                      <span></span><span></span><span></span>
+                    </div>
+                    <p>{loadingText}</p>
+                  </div>
+                )}
+
+                {article && (
+                  <>
+                    <div className={styles.outputHeader}>
+                      <span className={styles.outputTitle}>生成された記事</span>
+                      <div className={styles.outputActions}>
+                        <button className={styles.copyBtn} onClick={() => handleCopy(mode)}>
+                          {copyDone ? '✓ コピー完了' : 'コピー'}
+                        </button>
+                        <button
+                          className={styles.wpBtn}
+                          onClick={wpConfigured ? () => handleSendToWordPress(mode) : () => setActiveTab('settings')}
+                          disabled={isSendingWp}
+                          title={wpConfigured ? 'WordPressに下書きとして保存します' : '設定タブでWordPressの接続情報を入力してください'}
+                        >
+                          {isSendingWp ? '送信中...' : wpConfigured ? 'WordPressに下書き保存' : 'WordPress連携を設定'}
+                        </button>
+                      </div>
+                    </div>
+                    {wpResult && (
+                      <div className={wpResult.success ? styles.wpSuccess : styles.wpError}>
+                        {wpResult.success ? (
+                          <>
+                            ✓ WordPressに下書きを保存しました
+                            <a href={wpResult.editUrl} target="_blank" rel="noreferrer">編集画面を開く</a>
+                            <a href={wpResult.previewUrl} target="_blank" rel="noreferrer">プレビュー</a>
+                          </>
+                        ) : wpResult.error}
+                      </div>
+                    )}
+                    <div
+                      className={`${styles.articleContent} article-output`}
+                      dangerouslySetInnerHTML={{ __html: buildArticleHtml(article, imagesFor(mode)) }}
+                    />
+                  </>
+                )}
+              </div>
+    )
   }
 
   return (
@@ -276,9 +387,13 @@ export default function Home() {
           </div>
           <nav className={styles.nav}>
             <button
-              className={`${styles.navBtn} ${activeTab === 'generate' ? styles.navActive : ''}`}
-              onClick={() => setActiveTab('generate')}
-            >生成</button>
+              className={`${styles.navBtn} ${activeTab === 'blog' ? styles.navActive : ''}`}
+              onClick={() => setActiveTab('blog')}
+            >ブログ記事</button>
+            <button
+              className={`${styles.navBtn} ${activeTab === 'praise' ? styles.navActive : ''}`}
+              onClick={() => setActiveTab('praise')}
+            >頑張り紹介</button>
             <button
               className={`${styles.navBtn} ${activeTab === 'settings' ? styles.navActive : ''}`}
               onClick={() => setActiveTab('settings')}
@@ -288,7 +403,7 @@ export default function Home() {
       </header>
 
       <main className={styles.main}>
-        {activeTab === 'generate' && (
+        {activeTab === 'blog' && (
           <div className={styles.generateLayout}>
             {/* Left panel */}
             <div className={styles.panel}>
@@ -350,14 +465,14 @@ export default function Home() {
                 />
               </section>
 
-              {error && <div className={styles.errorBox}>{error}</div>}
+              {errors.blog && <div className={styles.errorBox}>{errors.blog}</div>}
 
               <button
                 className={styles.generateBtn}
                 onClick={handleGenerate}
-                disabled={isGenerating}
+                disabled={generating.blog}
               >
-                {isGenerating ? (
+                {generating.blog ? (
                   <>
                     <span className={styles.spinner}></span>
                     生成中...
@@ -366,60 +481,94 @@ export default function Home() {
               </button>
             </div>
 
-            {/* Right panel - output */}
-            <div className={styles.outputPanel}>
-              {!article && !isGenerating && (
-                <div className={styles.emptyState}>
-                  <div className={styles.emptyIcon}>📝</div>
-                  <p>左側のフォームに情報を入力して<br />「記事を生成する」を押してください</p>
-                </div>
-              )}
+            {renderOutput('blog', 'フォームに情報を入力して「記事を生成する」を押してください', 'ブログを分析して記事を作成中...')}
+          </div>
+        )}
 
-              {isGenerating && (
-                <div className={styles.loadingState}>
-                  <div className={styles.loadingDots}>
-                    <span></span><span></span><span></span>
-                  </div>
-                  <p>ブログを分析して記事を作成中...</p>
-                </div>
-              )}
-
-              {article && (
-                <>
-                  <div className={styles.outputHeader}>
-                    <span className={styles.outputTitle}>生成された記事</span>
-                    <div className={styles.outputActions}>
-                      <button className={styles.copyBtn} onClick={handleCopy}>
-                        {copyDone ? '✓ コピー完了' : 'コピー'}
-                      </button>
-                      <button
-                        className={styles.wpBtn}
-                        onClick={wpConfigured ? handleSendToWordPress : () => setActiveTab('settings')}
-                        disabled={isSendingWp}
-                        title={wpConfigured ? 'WordPressに下書きとして保存します' : '設定タブでWordPressの接続情報を入力してください'}
-                      >
-                        {isSendingWp ? '送信中...' : wpConfigured ? 'WordPressに下書き保存' : 'WordPress連携を設定'}
-                      </button>
-                    </div>
-                  </div>
-                  {wpResult && (
-                    <div className={wpResult.success ? styles.wpSuccess : styles.wpError}>
-                      {wpResult.success ? (
-                        <>
-                          ✓ WordPressに下書きを保存しました
-                          <a href={wpResult.editUrl} target="_blank" rel="noreferrer">編集画面を開く</a>
-                          <a href={wpResult.previewUrl} target="_blank" rel="noreferrer">プレビュー</a>
-                        </>
-                      ) : wpResult.error}
-                    </div>
-                  )}
-                  <div
-                    className={`${styles.articleContent} article-output`}
-                    dangerouslySetInnerHTML={{ __html: buildArticleHtml(article, settings.fixedImages) }}
+        {activeTab === 'praise' && (
+          <div className={styles.generateLayout}>
+            <div className={styles.panel}>
+              <section className={styles.section}>
+                <label className={styles.label}>
+                  <span className={styles.labelIcon}>🎓</span>
+                  生徒
+                  <span className={styles.required}>必須</span>
+                </label>
+                <p className={styles.hint}>個人が特定されないよう、記事では「学年＋下の名前のイニシャル」だけで紹介します</p>
+                <div className={styles.inputRow}>
+                  <select
+                    className={styles.positionSelect}
+                    value={praiseGrade}
+                    onChange={e => setPraiseGrade(e.target.value)}
+                  >
+                    <option value="">学年</option>
+                    {GRADES.map(g => <option key={g} value={g}>{g}</option>)}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="イニシャル（例：T）"
+                    maxLength={2}
+                    autoCapitalize="characters"
+                    value={praiseInitial}
+                    onChange={e => setPraiseInitial(e.target.value)}
+                    onBlur={e => setPraiseInitial(normalizeInitial(e.target.value))}
                   />
-                </>
+                  <select
+                    className={styles.positionSelect}
+                    value={praiseHonorific || settings.praise.defaultHonorific}
+                    onChange={e => setPraiseHonorific(e.target.value as Honorific)}
+                  >
+                    <option value="さん">さん</option>
+                    <option value="くん">くん</option>
+                    <option value="ちゃん">ちゃん</option>
+                  </select>
+                </div>
+                {praiseGrade && isValidInitial(normalizeInitial(praiseInitial)) && (
+                  <p className={styles.hint}>記事での呼び方：{praiseGrade}の{praiseName}</p>
+                )}
+              </section>
+
+              <section className={styles.section}>
+                <label className={styles.label}>
+                  <span className={styles.labelIcon}>🌟</span>
+                  賞賛に値する内容
+                  <span className={styles.required}>必須</span>
+                </label>
+                <p className={styles.hint}>何を頑張ったか、どう成長したかを箇条書きでもOK。書いた内容だけを元に記事にします（点数やエピソードを勝手に作りません）</p>
+                <textarea
+                  rows={6}
+                  placeholder={'例：\n・毎日自習室に来て、苦手な英単語を100個覚えた\n・定期テストの英語が前回より20点アップ\n・わからない問題を自分から質問できるようになった'}
+                  value={praiseAchievement}
+                  onChange={e => setPraiseAchievement(e.target.value)}
+                  style={{ resize: 'vertical' }}
+                />
+              </section>
+
+              {!settings.praise.introTemplate.trim() && !settings.praise.closingTemplate.trim() && (
+                <p className={styles.hint}>
+                  自己紹介などの定型文は
+                  <button className={styles.inlineLink} onClick={() => setActiveTab('settings')}>設定タブ</button>
+                  で登録すると、毎回自動で入ります
+                </p>
               )}
+
+              {errors.praise && <div className={styles.errorBox}>{errors.praise}</div>}
+
+              <button
+                className={styles.generateBtn}
+                onClick={handleGeneratePraise}
+                disabled={generating.praise}
+              >
+                {generating.praise ? (
+                  <>
+                    <span className={styles.spinner}></span>
+                    生成中...
+                  </>
+                ) : '頑張り紹介の記事を作る'}
+              </button>
             </div>
+
+            {renderOutput('praise', '生徒の学年・イニシャルと頑張った内容を入力して「頑張り紹介の記事を作る」を押してください', '頑張り紹介の記事を作成中...')}
           </div>
         )}
 
@@ -461,7 +610,7 @@ export default function Home() {
               <section className={styles.section}>
                 <label className={styles.label}>
                   <span className={styles.labelIcon}>📌</span>
-                  記事末尾の定型文
+                  記事末尾の定型文（ブログ記事タブ用）
                 </label>
                 <p className={styles.hint}>すべての記事の最後に自動で追加されるテキスト（プロフィール、SNSリンクなど）</p>
                 <textarea
@@ -471,6 +620,52 @@ export default function Home() {
                   onChange={e => setSettings({ ...settings, closingText: e.target.value })}
                   style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '13px' }}
                 />
+              </section>
+
+              <section className={styles.section}>
+                <label className={styles.label}>
+                  <span className={styles.labelIcon}>🌟</span>
+                  頑張り紹介のテンプレ
+                </label>
+                <p className={styles.hint}>
+                  頑張り紹介の記事に毎回そのまま入る文章です。<code>{'{学年}'}</code> <code>{'{名前}'}</code> <code>{'{日付}'}</code> と書くと、「中2」「Tさん」「2026年12月4日」のように置き換わります
+                </p>
+                <textarea
+                  rows={5}
+                  placeholder={'冒頭の文章（自己紹介など）\n例：こんにちは！〇〇塾 塾長の△△です。\n今日は頑張っている生徒を紹介します。'}
+                  value={settings.praise.introTemplate}
+                  onChange={e => updatePraise({ introTemplate: e.target.value })}
+                  style={{ resize: 'vertical' }}
+                />
+                <textarea
+                  rows={4}
+                  placeholder={'末尾の文章\n例：{名前}、これからも応援しています！\n無料体験授業のお申し込みはこちら → https://...'}
+                  value={settings.praise.closingTemplate}
+                  onChange={e => updatePraise({ closingTemplate: e.target.value })}
+                  style={{ resize: 'vertical' }}
+                />
+                <div className={styles.wrapRow}>
+                  <label className={styles.checkboxLabel}>
+                    呼び方の初期値
+                    <select
+                      className={styles.positionSelect}
+                      value={settings.praise.defaultHonorific}
+                      onChange={e => updatePraise({ defaultHonorific: e.target.value as Honorific })}
+                    >
+                      <option value="さん">さん</option>
+                      <option value="くん">くん</option>
+                      <option value="ちゃん">ちゃん</option>
+                    </select>
+                  </label>
+                  <label className={styles.checkboxLabel}>
+                    <input
+                      type="checkbox"
+                      checked={settings.praise.useFixedImages}
+                      onChange={e => updatePraise({ useFixedImages: e.target.checked })}
+                    />
+                    下の「固定画像」も入れる
+                  </label>
+                </div>
               </section>
 
               <section className={styles.section}>
