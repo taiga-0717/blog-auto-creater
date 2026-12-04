@@ -46,6 +46,10 @@ export async function POST(req: NextRequest) {
     }
 
     const name = `${initial}${honorific}`
+    // 未就学児は勉強の成果よりも、できるようになったことや意欲を、保護者に向けてやさしく伝える
+    const ageNote = grade === '年長'
+      ? '\n\nこの生徒は年長（小学校入学前）の子どもです。保護者が読むことを意識し、できるようになったことや意欲を、やさしい言葉で伝えてください。'
+      : ''
     const ngWords = (body.ngWords || []).filter(w => w.trim())
     const ngSection = ngWords.length
       ? `\n\n次の言葉は使わないでください：\n${ngWords.map(w => `- ${w}`).join('\n')}`
@@ -57,7 +61,7 @@ export async function POST(req: NextRequest) {
       system: SYSTEM_PROMPT,
       messages: [{
         role: 'user',
-        content: `生徒の呼び方：${grade}の${name}\n\n<achievement>\n${achievement}\n</achievement>${ngSection}\n\nこの生徒の頑張りを紹介するブログ記事を書いてください。`
+        content: `生徒の呼び方：${grade}の${name}\n\n<achievement>\n${achievement}\n</achievement>${ageNote}${ngSection}\n\nこの生徒の頑張りを紹介するブログ記事を書いてください。`
       }]
     })
 
