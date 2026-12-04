@@ -12,6 +12,12 @@ export const defaultSettings: Settings = {
     siteUrl: '',
     username: '',
     appPassword: ''
+  },
+  praise: {
+    introTemplate: '',
+    closingTemplate: '',
+    defaultHonorific: 'さん',
+    useFixedImages: true
   }
 }
 
@@ -24,7 +30,8 @@ export function loadSettings(): Settings {
     return {
       ...defaultSettings,
       ...parsed,
-      wordpress: { ...defaultSettings.wordpress, ...parsed.wordpress }
+      wordpress: { ...defaultSettings.wordpress, ...parsed.wordpress },
+      praise: { ...defaultSettings.praise, ...parsed.praise }
     }
   } catch {
     return defaultSettings

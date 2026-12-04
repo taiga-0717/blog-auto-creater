@@ -17,6 +17,19 @@ export interface WordPressSettings {
   appPassword: string
 }
 
+export type Honorific = 'さん' | 'くん' | 'ちゃん'
+
+// 生徒の頑張り紹介ブログ用の設定（毎回同じ自己紹介などのテンプレ）
+export interface PraiseSettings {
+  // 記事の冒頭に入れる文章（自己紹介など）
+  introTemplate: string
+  // 記事の末尾に入れる文章
+  closingTemplate: string
+  defaultHonorific: Honorific
+  // 設定タブの固定画像をこの記事にも入れるか
+  useFixedImages: boolean
+}
+
 export interface Settings {
   blogIndexUrl: string
   referenceLinks: string[]
@@ -24,6 +37,17 @@ export interface Settings {
   closingText: string
   fixedImages: FixedImage[]
   wordpress: WordPressSettings
+  praise: PraiseSettings
+}
+
+export interface PraiseGenerateRequest {
+  grade: string
+  initial: string
+  honorific: Honorific
+  achievement: string
+  ngWords: string[]
+  introTemplate: string
+  closingTemplate: string
 }
 
 export interface GenerateRequest {
